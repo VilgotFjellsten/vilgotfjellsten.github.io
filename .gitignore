@@ -11,3 +11,4 @@ output/
 .pytest_cache/
 *.xlsx
 !podcast_scraper/fixtures/**
+!examples/*.xlsx
