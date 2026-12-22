@@ -1,49 +1,54 @@
 import { beep } from './audio.js';
+import { stepCar, createCar } from './car.js';
+import {
+  DROP_DISTANCE,
+  SPAWN_GAP,
+  START,
+  STOPS,
+  buildCity,
+  nearestRoad,
+  onRoad,
+  pushOutOfBuildings,
+} from './city.js';
 import { drawPerson } from './passengers.js';
-import { buildRoute, poseAt, wrapDelta } from './route.js';
 
 export const START_SECONDS = 40;
 export const PICKUP_BONUS = 15;
-export const DROP_DISTANCE = 280;
-export const SPAWN_GAP = 180;
-export const CRUISE_SPEED = 150;
-export const BOOST_SPEED = 250;
-export const PICKUP_RANGE = 34;
-export const DROP_RANGE = 36;
+export { DROP_DISTANCE, SPAWN_GAP };
 
-const BUILDINGS = [
-  { x: 250, y: 250, w: 70, h: 90, color: '#31466d' },
-  { x: 360, y: 280, w: 90, h: 70, color: '#3b527c' },
-  { x: 270, y: 400, w: 80, h: 110, color: '#2c4064' },
-  { x: 390, y: 430, w: 70, h: 80, color: '#415984' },
-  { x: 300, y: 560, w: 100, h: 70, color: '#364c74' },
-];
+const PICKUP_RANGE = 52;
+const DROP_RANGE = 56;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function distance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
 export function createGame({ canvas, cast, hud }) {
   const ctx = canvas.getContext('2d');
-  const route = buildRoute();
+  const city = buildCity();
   const state = {
     screen: 'title',
     time: START_SECONDS,
     score: 0,
-    distance: 0,
-    lane: 0,
-    targetLane: 0,
-    driving: false,
-    boost: false,
+    car: createCar(START),
+    gas: false,
+    brake: false,
+    steer: 0,
     paused: false,
     passenger: null,
     waiting: null,
-    dropAt: null,
+    drop: null,
     carried: 0,
     sinceDrop: SPAWN_GAP,
+    stopIndex: 0,
     nextCast: 0,
     bannerUntil: 0,
     lastTs: 0,
+    traveled: 0,
   };
 
   function nextPerson() {
@@ -53,12 +58,9 @@ export function createGame({ canvas, cast, hud }) {
   }
 
   function spawnWaiting() {
-    const ahead = 160;
-    state.waiting = {
-      person: nextPerson(),
-      at: (state.distance + ahead) % route.length,
-      lane: state.nextCast % 2 === 0 ? -1 : 1,
-    };
+    const stop = STOPS[state.stopIndex % STOPS.length];
+    const place = stop.kind === 'pickup' ? stop : STOPS[(state.stopIndex + 1) % STOPS.length];
+    state.waiting = { person: nextPerson(), ...place };
     state.sinceDrop = SPAWN_GAP;
   }
 
@@ -68,6 +70,12 @@ export function createGame({ canvas, cast, hud }) {
     state.bannerUntil = performance.now() + 900;
   }
 
+  function targetPoint() {
+    if (state.passenger && state.drop) return state.drop;
+    if (state.waiting) return state.waiting;
+    return null;
+  }
+
   function syncHud() {
     hud.time.textContent = state.time.toFixed(1);
     hud.score.textContent = String(state.score);
@@ -75,14 +83,14 @@ export function createGame({ canvas, cast, hud }) {
       hud.status.textContent = 'Tap to start';
     } else if (state.screen === 'gameover') {
       hud.status.textContent = `Shift over · ${state.score} ride${state.score === 1 ? '' : 's'}`;
-    } else if (state.passenger) {
+    } else if (state.passenger && state.drop) {
       const left = Math.max(0, DROP_DISTANCE - state.carried);
       hud.status.textContent =
         left > 0
-          ? `${state.passenger.name} aboard · drop in ${Math.ceil(left)}`
-          : `Drop off ${state.passenger.name}`;
+          ? `${state.passenger.name} aboard · ${Math.ceil(left)} to ${state.drop.name}`
+          : `Drop off at ${state.drop.name}`;
     } else if (state.waiting) {
-      hud.status.textContent = `Pick up ${state.waiting.person.name}`;
+      hud.status.textContent = `Pick up ${state.waiting.person.name} · ${state.waiting.name}`;
     } else {
       hud.status.textContent = 'Keep driving for the next pickup';
     }
@@ -104,14 +112,16 @@ export function createGame({ canvas, cast, hud }) {
     state.screen = 'playing';
     state.time = START_SECONDS;
     state.score = 0;
-    state.distance = 0;
-    state.lane = 0;
-    state.targetLane = 0;
-    state.driving = false;
+    state.car = createCar(START);
+    state.gas = false;
+    state.brake = false;
+    state.steer = 0;
     state.passenger = null;
-    state.dropAt = null;
+    state.drop = null;
     state.carried = 0;
+    state.stopIndex = 0;
     state.nextCast = 0;
+    state.traveled = 0;
     spawnWaiting();
     hud.overlay.hidden = true;
     hud.controls.hidden = false;
@@ -122,7 +132,9 @@ export function createGame({ canvas, cast, hud }) {
 
   function endShift() {
     state.screen = 'gameover';
-    state.driving = false;
+    state.gas = false;
+    state.brake = false;
+    state.steer = 0;
     state.time = 0;
     hud.overlay.hidden = false;
     hud.controls.hidden = true;
@@ -136,15 +148,13 @@ export function createGame({ canvas, cast, hud }) {
 
   function tryPickup() {
     if (!state.waiting || state.passenger) return;
-    const gap = wrapDelta(route, state.distance, state.waiting.at);
-    const behind = wrapDelta(route, state.waiting.at, state.distance);
-    const near = gap < PICKUP_RANGE || behind < PICKUP_RANGE;
-    const laneOk = Math.abs(state.lane - state.waiting.lane) < 1.15;
-    if (!near || !laneOk) return;
+    if (distance(state.car, state.waiting) > PICKUP_RANGE) return;
+    const drop = STOPS[(state.stopIndex + 1) % STOPS.length];
     state.passenger = state.waiting.person;
     state.waiting = null;
     state.carried = 0;
-    state.dropAt = (state.distance + DROP_DISTANCE) % route.length;
+    state.drop = drop;
+    state.stopIndex = (state.stopIndex + 2) % STOPS.length;
     state.time += PICKUP_BONUS;
     state.score += 1;
     setBanner(`+${PICKUP_BONUS}s`);
@@ -155,14 +165,12 @@ export function createGame({ canvas, cast, hud }) {
   }
 
   function tryDrop() {
-    if (!state.passenger || state.dropAt == null) return;
+    if (!state.passenger || !state.drop) return;
     if (state.carried < DROP_DISTANCE) return;
-    const gap = wrapDelta(route, state.distance, state.dropAt);
-    const behind = wrapDelta(route, state.dropAt, state.distance);
-    if (gap > DROP_RANGE && behind > DROP_RANGE) return;
-    setBanner(`${state.passenger.name} dropped off`);
+    if (distance(state.car, state.drop) > DROP_RANGE) return;
+    setBanner(`${state.passenger.name} at ${state.drop.name}`);
     state.passenger = null;
-    state.dropAt = null;
+    state.drop = null;
     state.carried = 0;
     state.sinceDrop = 0;
     beep(420, 0.14, 'triangle');
@@ -176,65 +184,136 @@ export function createGame({ canvas, cast, hud }) {
       return;
     }
 
-    state.lane += (state.targetLane - state.lane) * Math.min(1, dt * 8);
-    if (state.driving) {
-      const speed = state.boost ? BOOST_SPEED : CRUISE_SPEED;
-      const step = speed * dt;
-      state.distance = (state.distance + step) % route.length;
-      if (state.passenger) state.carried += step;
-      else if (!state.waiting) state.sinceDrop += step;
+    const beforeX = state.car.x;
+    const beforeY = state.car.y;
+    const grip = onRoad(state.car.x, state.car.y) ? 1 : 2.4;
+    const moved = stepCar(
+      state.car,
+      { gas: state.gas, brake: state.brake, steer: state.steer },
+      dt,
+      { grip },
+    );
+    if (!onRoad(state.car.x, state.car.y)) {
+      const road = nearestRoad(state.car.x, state.car.y);
+      state.car.x += (road.x - state.car.x) * Math.min(1, dt * 6);
+      state.car.y += (road.y - state.car.y) * Math.min(1, dt * 6);
+    }
+    const blocked = pushOutOfBuildings(state.car.x, state.car.y, city.buildings);
+    state.car.x = clamp(blocked.x, city.bounds.minX, city.bounds.maxX);
+    state.car.y = clamp(blocked.y, city.bounds.minY, city.bounds.maxY);
+    if (blocked.hit) state.car.speed *= 0.55;
+    const actual = Math.hypot(state.car.x - beforeX, state.car.y - beforeY);
+    state.traveled += actual;
+    if (state.passenger) state.carried += actual;
+    else if (!state.waiting) state.sinceDrop += actual;
+    if (moved === 0 && actual === 0) {
+      // Car is stopped.
     }
 
     tryPickup();
     tryDrop();
-
     if (!state.passenger && !state.waiting && state.sinceDrop >= SPAWN_GAP) {
       spawnWaiting();
     }
   }
 
-  function drawRoad() {
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#3d465c';
-    ctx.lineWidth = 78;
-    ctx.beginPath();
-    route.points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-    ctx.stroke();
-
+  function drawCity() {
+    ctx.fillStyle = '#1e3358';
+    ctx.fillRect(0, 80, 1460, 1460);
+    ctx.strokeStyle = '#4a556e';
+    ctx.lineWidth = ROAD_WIDTH();
+    ctx.lineCap = 'square';
+    for (const y of city.streets) {
+      ctx.beginPath();
+      ctx.moveTo(city.avenues[0], y);
+      ctx.lineTo(city.avenues[city.avenues.length - 1], y);
+      ctx.stroke();
+    }
+    for (const x of city.avenues) {
+      ctx.beginPath();
+      ctx.moveTo(x, city.streets[0]);
+      ctx.lineTo(x, city.streets[city.streets.length - 1]);
+      ctx.stroke();
+    }
     ctx.strokeStyle = '#f4d35e';
     ctx.lineWidth = 3;
-    ctx.setLineDash([16, 14]);
-    ctx.beginPath();
-    route.points.forEach((point, index) => {
-      if (index === 0) ctx.moveTo(point.x, point.y);
-      else ctx.lineTo(point.x, point.y);
-    });
-    ctx.closePath();
-    ctx.stroke();
+    ctx.setLineDash([14, 12]);
+    for (const y of city.streets) {
+      ctx.beginPath();
+      ctx.moveTo(city.avenues[0], y);
+      ctx.lineTo(city.avenues[city.avenues.length - 1], y);
+      ctx.stroke();
+    }
+    for (const x of city.avenues) {
+      ctx.beginPath();
+      ctx.moveTo(x, city.streets[0]);
+      ctx.lineTo(x, city.streets[city.streets.length - 1]);
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
+
+    for (const building of city.buildings) {
+      ctx.fillStyle = building.color;
+      ctx.fillRect(building.x, building.y, building.w, building.h);
+      ctx.fillStyle = '#f4d35e';
+      for (let y = building.y + 8; y < building.y + building.h - 6; y += 16) {
+        ctx.fillRect(building.x + 8, y, 7, 7);
+        ctx.fillRect(building.x + building.w - 15, y, 7, 7);
+      }
+    }
+
+    ctx.fillStyle = 'rgba(255, 246, 216, 0.85)';
+    ctx.font = '16px sans-serif';
+    ctx.textAlign = 'center';
+    for (const label of city.labels) ctx.fillText(label.text, label.x, label.y);
   }
 
-  function drawTaxi(pose) {
-    ctx.save();
-    ctx.translate(pose.x, pose.y);
-    ctx.rotate(pose.angle);
-    ctx.fillStyle = '#1b1b1b';
-    ctx.fillRect(-16, -11, 32, 22);
-    ctx.fillStyle = '#ffd23a';
-    ctx.fillRect(-14, -9, 28, 18);
-    ctx.fillStyle = '#1a2744';
-    ctx.fillRect(-4, -7, 12, 14);
+  function ROAD_WIDTH() {
+    return 92;
+  }
+
+  function drawMarker(point, color, label) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(point.x, point.y, 18, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.fillStyle = '#fff6d8';
-    ctx.fillRect(10, -6, 4, 4);
-    ctx.fillRect(10, 2, 4, 4);
-    if (state.passenger) {
-      drawPerson(ctx, state.passenger, -2, 2, 0.45);
-    }
+    ctx.font = '13px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, point.x + 28, point.y + 4);
+  }
+
+  function drawArrow(target) {
+    const angle = Math.atan2(target.y - state.car.y, target.x - state.car.x);
+    ctx.save();
+    ctx.translate(state.car.x, state.car.y);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#7dffb3';
+    ctx.beginPath();
+    ctx.moveTo(46, 0);
+    ctx.lineTo(28, -8);
+    ctx.lineTo(28, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawTaxi() {
+    const { car } = state;
+    ctx.save();
+    ctx.translate(car.x, car.y);
+    ctx.rotate(car.heading);
+    ctx.fillStyle = '#1b1b1b';
+    ctx.fillRect(-16, -11, 34, 22);
+    ctx.fillStyle = '#ffd23a';
+    ctx.fillRect(-14, -9, 30, 18);
+    ctx.fillStyle = '#1a2744';
+    ctx.fillRect(-2, -7, 12, 14);
+    ctx.fillStyle = '#fff6d8';
+    ctx.fillRect(12, -6, 4, 4);
+    ctx.fillRect(12, 2, 4, 4);
+    if (state.passenger) drawPerson(ctx, state.passenger, -4, 2, 0.42);
     ctx.restore();
   }
 
@@ -242,61 +321,31 @@ export function createGame({ canvas, cast, hud }) {
     const width = window.innerWidth;
     const height = window.innerHeight;
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = '#1a2744';
+    ctx.fillStyle = '#14243f';
     ctx.fillRect(0, 0, width, height);
 
-    const taxi = poseAt(route, state.distance, state.lane);
-    const look = poseAt(route, state.distance + 80, 0);
-    const camX = taxi.x * 0.35 + look.x * 0.65;
-    const camY = taxi.y * 0.35 + look.y * 0.65;
-    const scale = Math.min(width / 420, height / 740);
-
+    const scale = Math.min(width / 460, (height - 170) / 520);
     ctx.save();
-    ctx.translate(width / 2, height * 0.58);
+    ctx.translate(width / 2, height * 0.38);
+    ctx.rotate(-state.car.heading - Math.PI / 2);
     ctx.scale(scale, scale);
-    ctx.translate(-camX, -camY);
-
-    ctx.fillStyle = '#243656';
-    ctx.fillRect(80, 80, 620, 760);
-    for (const building of BUILDINGS) {
-      ctx.fillStyle = building.color;
-      ctx.fillRect(building.x, building.y, building.w, building.h);
-      ctx.fillStyle = '#f4d35e';
-      for (let y = building.y + 10; y < building.y + building.h - 8; y += 16) {
-        ctx.fillRect(building.x + 8, y, 8, 8);
-        ctx.fillRect(building.x + building.w - 16, y, 8, 8);
-      }
-    }
-
-    drawRoad();
-
+    ctx.translate(-state.car.x, -state.car.y);
+    drawCity();
     if (state.waiting) {
-      const pose = poseAt(route, state.waiting.at, state.waiting.lane * 1.7);
       ctx.fillStyle = 'rgba(255, 210, 58, 0.28)';
       ctx.beginPath();
-      ctx.arc(pose.x, pose.y, 22, 0, Math.PI * 2);
+      ctx.arc(state.waiting.x, state.waiting.y, 24, 0, Math.PI * 2);
       ctx.fill();
-      drawPerson(ctx, state.waiting.person, pose.x, pose.y + 8, 1);
-      ctx.fillStyle = '#fff6d8';
-      ctx.font = '12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(state.waiting.person.name, pose.x, pose.y - 32);
+      drawPerson(ctx, state.waiting.person, state.waiting.x, state.waiting.y + 8, 1);
+      drawMarker(state.waiting, '#ffd23a', '');
     }
-
-    if (state.passenger && state.dropAt != null) {
-      const pose = poseAt(route, state.dropAt, 0);
-      ctx.strokeStyle = state.carried >= DROP_DISTANCE ? '#7dffb3' : '#ff8fab';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(pose.x, pose.y, 16, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = '#fff6d8';
-      ctx.font = '12px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('DROP', pose.x, pose.y - 22);
+    if (state.drop) {
+      const ready = state.carried >= DROP_DISTANCE;
+      drawMarker(state.drop, ready ? '#7dffb3' : '#ff8fab', state.drop.name);
     }
-
-    drawTaxi(taxi);
+    const target = targetPoint();
+    if (target) drawArrow(target);
+    drawTaxi();
     ctx.restore();
   }
 
@@ -316,39 +365,45 @@ export function createGame({ canvas, cast, hud }) {
 
   return {
     state,
-    route,
+    city,
     startShift,
-    setDriving(value) {
-      state.driving = value;
+    setGas(value) {
+      state.gas = value;
     },
-    setBoost(value) {
-      state.boost = value;
+    setBrake(value) {
+      state.brake = value;
     },
-    steer(dir) {
-      state.targetLane = clamp(state.targetLane + dir, -1, 1);
+    setSteer(value) {
+      state.steer = clamp(value, -1, 1);
     },
     setPaused(value) {
       state.paused = value;
       state.lastTs = 0;
     },
     snapshot() {
+      const target = targetPoint();
       return {
         screen: state.screen,
         time: state.time,
         score: state.score,
-        distance: state.distance,
-        lane: state.lane,
-        targetLane: state.targetLane,
-        driving: state.driving,
+        x: state.car.x,
+        y: state.car.y,
+        heading: state.car.heading,
+        speed: state.car.speed,
+        steer: state.steer,
+        gas: state.gas,
+        brake: state.brake,
         passenger: state.passenger ? state.passenger.name : null,
         waiting: state.waiting
-          ? { name: state.waiting.person.name, at: state.waiting.at, lane: state.waiting.lane }
+          ? { name: state.waiting.person.name, place: state.waiting.name, x: state.waiting.x, y: state.waiting.y }
           : null,
-        dropAt: state.dropAt,
+        drop: state.drop ? { name: state.drop.name, x: state.drop.x, y: state.drop.y } : null,
         carried: state.carried,
         sinceDrop: state.sinceDrop,
+        traveled: state.traveled,
         dropDistance: DROP_DISTANCE,
         spawnGap: SPAWN_GAP,
+        target,
       };
     },
   };

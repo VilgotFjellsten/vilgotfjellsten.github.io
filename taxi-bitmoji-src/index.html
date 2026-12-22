@@ -14,7 +14,7 @@
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #1a2744;
+        background: #14243f;
         touch-action: none;
         overscroll-behavior: none;
       }
@@ -38,20 +38,27 @@
     </div>
     <div id="overlay" class="overlay">
       <div class="card">
-        <p class="eyebrow">One route. Fast pickups.</p>
+        <p class="eyebrow">One city. Fast pickups.</p>
         <h1>Bitmoji Taxi</h1>
         <p id="overlay-copy">
-          Drive the loop, pick up friends, drop them off further down the road.
+          Drive the streets, pick up friends, and take them across town.
           You start with 40 seconds. Each pickup adds 15.
         </p>
-        <p class="hint">Hold GO to drive. Steer with LEFT and RIGHT.</p>
+        <p class="hint">Turn the wheel. Hold gas. Hold brake to slow down.</p>
         <button id="start" type="button">Start shift</button>
       </div>
     </div>
     <div id="controls" class="controls" hidden>
-      <button id="left" type="button" aria-label="Steer left">LEFT</button>
-      <button id="go" type="button" aria-label="Drive">GO</button>
-      <button id="right" type="button" aria-label="Steer right">RIGHT</button>
+      <div id="wheel" class="wheel" role="slider" aria-label="Steering wheel" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
+        <div id="wheel-face" class="wheel-face">
+          <span class="spoke"></span>
+          <span class="hub"></span>
+        </div>
+      </div>
+      <div class="pedals">
+        <button id="gas" type="button" aria-label="Gas pedal">GAS</button>
+        <button id="brake" type="button" aria-label="Brake pedal">BRAKE</button>
+      </div>
     </div>
     <script type="module" src="./src/main.js"></script>
   </body>
