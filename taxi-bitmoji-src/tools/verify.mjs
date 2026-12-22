@@ -44,7 +44,7 @@ let snap = await snapshot(page);
 if (snap.screen !== 'playing') fail('shift did not start');
 if (snap.time > 40.05 || snap.time < 39.2) fail(`start clock was ${snap.time}`);
 if (!(snap.traffic >= 8)) fail(`traffic missing, count ${snap.traffic}`);
-if (!(snap.avenues >= 6 && snap.streets >= 6)) fail('city grid is still the small layout');
+if (!(snap.roads >= 30)) fail(`city is missing streets, roads ${snap.roads}`);
 const start = { x: snap.x, y: snap.y, heading: snap.heading };
 
 await hold(page, '#gas', true);
@@ -63,6 +63,10 @@ if (!(Math.abs(snap.speed) < Math.abs(coast.speed))) fail('brake did not slow th
 const wheel = await page.locator('#wheel').boundingBox();
 await page.mouse.move(wheel.x + wheel.width / 2, wheel.y + wheel.height / 2);
 await page.mouse.down();
+await page.mouse.move(wheel.x + wheel.width * 0.58, wheel.y + wheel.height * 0.28);
+await page.waitForTimeout(80);
+snap = await snapshot(page);
+const gentle = snap.steer;
 await page.mouse.move(wheel.x + wheel.width * 0.85, wheel.y + wheel.height * 0.35);
 await page.waitForTimeout(80);
 snap = await snapshot(page);
@@ -70,7 +74,9 @@ const steered = snap.steer;
 await page.mouse.up();
 await page.waitForTimeout(80);
 const released = await snapshot(page);
-if (!(steered > 0.25)) fail(`wheel did not steer right, steer ${steered}`);
+if (!(gentle > 0.04 && gentle < 0.28)) fail(`small wheel drag was not gentle, steer ${gentle}`);
+if (!(steered > gentle + 0.08)) fail(`fuller wheel drag did not steer more, gentle ${gentle} full ${steered}`);
+if (!(steered > 0.22)) fail(`wheel did not steer right, steer ${steered}`);
 if (Math.abs(released.steer) > 0.05) fail('wheel did not return to center');
 
 await hold(page, '#gas', true);
@@ -82,6 +88,22 @@ const drifted = Math.abs(snap.slip);
 await page.evaluate(() => window.__taxi.setSteer(0));
 await hold(page, '#gas', false);
 if (!(drifted > 8)) fail(`hard turn did not drift, slip ${snap.slip} speed ${snap.speed}`);
+if (!(snap.skids > 4)) fail(`drift left no skid marks, skids ${snap.skids}`);
+
+const trafficBefore = (await snapshot(page)).trafficCars.map((car) => ({ ...car }));
+await page.waitForTimeout(1600);
+snap = await snapshot(page);
+let movedCars = 0;
+let jumpedCars = 0;
+for (let i = 0; i < snap.trafficCars.length; i += 1) {
+  const before = trafficBefore[i];
+  const after = snap.trafficCars[i];
+  const moved = Math.hypot(after.x - before.x, after.y - before.y);
+  if (moved > 12) movedCars += 1;
+  if (moved > 220) jumpedCars += 1;
+}
+if (movedCars < 6) fail(`other cars barely moved, moving ${movedCars}`);
+if (jumpedCars) fail(`other cars jumped across the map, jumps ${jumpedCars}`);
 
 await hold(page, '#gas', true);
 const pickupDeadline = Date.now() + 12000;
