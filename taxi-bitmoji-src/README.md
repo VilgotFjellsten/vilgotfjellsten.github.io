@@ -2,12 +2,14 @@
 
 First playable Snapchat Web Lens game. Drive one fixed loop, pick up friends, and drop them off further down the road.
 
-This folder is a local browser build. It is **not published**. Do not upload it to My Lenses, sign up for payouts, or use anyone else's Snapchat account from this project.
+Source lives in `taxi-bitmoji-src/`. The GitHub Pages build is committed in `taxi-bitmoji/` so a phone can open `/taxi-bitmoji/` without a local dev server.
+
+Do not upload it to My Lenses, sign up for payouts, or use anyone else's Snapchat account from this project.
 
 ## Play in a browser
 
 ```bash
-cd taxi-bitmoji
+cd taxi-bitmoji-src
 npm install
 npm run dev
 ```
@@ -20,6 +22,8 @@ Production build, for a phone browser:
 npm run build
 npx vite preview --host
 ```
+
+After a source change, copy `dist/index.html` and `dist/assets/` into `../taxi-bitmoji/` before publishing Pages.
 
 Open the network URL on a phone, in portrait.
 
