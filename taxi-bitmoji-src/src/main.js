@@ -15,9 +15,10 @@ const hud = {
   overlayCopy: document.getElementById('overlay-copy'),
   start: document.getElementById('start'),
   controls: document.getElementById('controls'),
-  left: document.getElementById('left'),
-  go: document.getElementById('go'),
-  right: document.getElementById('right'),
+  wheel: document.getElementById('wheel'),
+  wheelFace: document.getElementById('wheel-face'),
+  gas: document.getElementById('gas'),
+  brake: document.getElementById('brake'),
 };
 
 window.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -43,6 +44,15 @@ function bindHold(button, onDown, onUp) {
   button.addEventListener('pointercancel', up);
 }
 
+function wheelValue(event) {
+  const rect = hud.wheel.getBoundingClientRect();
+  const dx = event.clientX - (rect.left + rect.width / 2);
+  const dy = event.clientY - (rect.top + rect.height / 2);
+  const max = (120 * Math.PI) / 180;
+  const angle = Math.max(-max, Math.min(max, Math.atan2(dx, -dy)));
+  return angle / max;
+}
+
 async function boot() {
   hud.status.textContent = 'Loading riders…';
   const { cast, mode } = await loadPassengerCast();
@@ -55,52 +65,82 @@ async function boot() {
     game.startShift();
   });
 
+  let wheelHeld = false;
+  const steerFromEvent = (event) => {
+    const value = wheelValue(event);
+    game.setSteer(value);
+    hud.wheel.setAttribute('aria-valuenow', String(Math.round(value * 100)));
+    hud.wheelFace.style.transform = `rotate(${value * 120}deg)`;
+  };
+  hud.wheel.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    wheelHeld = true;
+    unlockAudio();
+    try {
+      hud.wheel.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Synthetic events in tests may omit pointer capture.
+    }
+    steerFromEvent(event);
+  });
+  hud.wheel.addEventListener('pointermove', (event) => {
+    if (!wheelHeld) return;
+    steerFromEvent(event);
+  });
+  const releaseWheel = () => {
+    wheelHeld = false;
+    game.setSteer(0);
+    hud.wheel.setAttribute('aria-valuenow', '0');
+    hud.wheelFace.style.transform = 'rotate(0deg)';
+  };
+  hud.wheel.addEventListener('pointerup', releaseWheel);
+  hud.wheel.addEventListener('pointercancel', releaseWheel);
+
   bindHold(
-    hud.go,
+    hud.gas,
     () => {
       unlockAudio();
-      game.setDriving(true);
-      game.setBoost(false);
+      game.setGas(true);
     },
-    () => {
-      game.setDriving(false);
-      game.setBoost(false);
-    },
+    () => game.setGas(false),
   );
   bindHold(
-    hud.left,
-    () => game.steer(-1),
-    () => {},
-  );
-  bindHold(
-    hud.right,
-    () => game.steer(1),
-    () => {},
+    hud.brake,
+    () => game.setBrake(true),
+    () => game.setBrake(false),
   );
 
-  window.addEventListener('keydown', (event) => {
-    if (event.repeat) return;
-    if (event.code === 'Space' || event.code === 'ArrowUp') {
-      event.preventDefault();
-      unlockAudio();
-      if (game.state.screen !== 'playing') game.startShift();
-      game.setDriving(true);
-      game.setBoost(event.shiftKey);
+  const keys = new Set();
+  const applyKeys = () => {
+    game.setGas(keys.has('ArrowUp') || keys.has('KeyW'));
+    game.setBrake(keys.has('ArrowDown') || keys.has('KeyS'));
+    const left = keys.has('ArrowLeft') || keys.has('KeyA');
+    const right = keys.has('ArrowRight') || keys.has('KeyD');
+    const steer = (right ? 1 : 0) - (left ? 1 : 0);
+    if (!wheelHeld) {
+      game.setSteer(steer);
+      hud.wheelFace.style.transform = `rotate(${steer * 70}deg)`;
     }
-    if (event.code === 'ArrowLeft') game.steer(-1);
-    if (event.code === 'ArrowRight') game.steer(1);
+  };
+  window.addEventListener('keydown', (event) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) {
+      event.preventDefault();
+    }
+    if (event.code === 'Enter' && game.state.screen !== 'playing') game.startShift();
+    unlockAudio();
+    keys.add(event.code);
+    applyKeys();
   });
   window.addEventListener('keyup', (event) => {
-    if (event.code === 'Space' || event.code === 'ArrowUp') {
-      game.setDriving(false);
-      game.setBoost(false);
-    }
+    keys.delete(event.code);
+    applyKeys();
   });
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       game.setPaused(true);
-      game.setDriving(false);
+      game.setGas(false);
+      game.setBrake(false);
       suspendAudio();
     } else {
       game.setPaused(false);

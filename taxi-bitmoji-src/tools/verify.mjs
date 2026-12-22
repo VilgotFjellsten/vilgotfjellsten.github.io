@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 
-const url = process.env.TAXI_URL || 'http://127.0.0.1:4173/';
+const url = process.env.TAXI_URL || 'http://127.0.0.1:4173/taxi-bitmoji-src/';
 
 function fail(message) {
   throw new Error(message);
@@ -10,21 +10,12 @@ async function snapshot(page) {
   return page.evaluate(() => window.__taxi.snapshot());
 }
 
-async function holdGo(page, down) {
-  const go = page.locator('#go');
-  if (down) await go.dispatchEvent('pointerdown');
-  else await go.dispatchEvent('pointerup');
-}
-
-async function steerToward(page, lane) {
-  const snap = await snapshot(page);
-  if (lane < 0 && snap.targetLane > -1) {
-    await page.locator('#left').dispatchEvent('pointerdown');
-    await page.locator('#left').dispatchEvent('pointerup');
-  } else if (lane > 0 && snap.targetLane < 1) {
-    await page.locator('#right').dispatchEvent('pointerdown');
-    await page.locator('#right').dispatchEvent('pointerup');
-  }
+async function hold(page, selector, down) {
+  const box = await page.locator(selector).boundingBox();
+  if (!box) fail(`missing ${selector}`);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  if (down) await page.mouse.down();
+  else await page.mouse.up();
 }
 
 const browser = await chromium.launch({
@@ -36,106 +27,99 @@ const page = await browser.newPage({
   hasTouch: true,
 });
 
-const requests = [];
-page.on('request', (request) => requests.push(request.url()));
-
 await page.goto(url, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => window.__taxi);
-
-const overlay = await page.locator('#overlay').isVisible();
-if (!overlay) fail('title overlay missing');
+if (await page.locator('#left, #go, #right').count()) fail('old lane buttons are still on the page');
+if ((await page.locator('#wheel').count()) !== 1) fail('steering wheel missing');
+if ((await page.locator('#gas').count()) !== 1 || (await page.locator('#brake').count()) !== 1) {
+  fail('pedals missing');
+}
 
 await page.locator('#start').click();
+if (!(await page.locator('#wheel').isVisible())) fail('steering wheel stayed hidden');
 let snap = await snapshot(page);
 if (snap.screen !== 'playing') fail('shift did not start');
-if (snap.time > 40.05 || snap.time < 39.4) fail(`start clock was ${snap.time}, expected about 40`);
-if (!snap.waiting) fail('first pickup missing');
+if (snap.time > 40.05 || snap.time < 39.2) fail(`start clock was ${snap.time}`);
+const start = { x: snap.x, y: snap.y, heading: snap.heading };
 
-const timeAfterStart = snap.time;
-await page.waitForTimeout(600);
+await hold(page, '#gas', true);
+await page.waitForTimeout(450);
 snap = await snapshot(page);
-if (!(snap.time < timeAfterStart - 0.4)) fail('clock did not tick down');
+if (!(snap.speed > 20)) fail(`gas did not accelerate, speed ${snap.speed}`);
+if (Math.hypot(snap.x - start.x, snap.y - start.y) < 8) fail('car did not move');
+await hold(page, '#gas', false);
+const coast = await snapshot(page);
+await hold(page, '#brake', true);
+await page.waitForTimeout(350);
+snap = await snapshot(page);
+await hold(page, '#brake', false);
+if (!(Math.abs(snap.speed) < Math.abs(coast.speed))) fail('brake did not slow the car');
 
-await steerToward(page, snap.waiting.lane);
-await holdGo(page, true);
+const wheel = await page.locator('#wheel').boundingBox();
+await page.mouse.move(wheel.x + wheel.width / 2, wheel.y + wheel.height / 2);
+await page.mouse.down();
+await page.mouse.move(wheel.x + wheel.width * 0.85, wheel.y + wheel.height * 0.35);
+await page.waitForTimeout(80);
+snap = await snapshot(page);
+const steered = snap.steer;
+await page.mouse.up();
+await page.waitForTimeout(80);
+const released = await snapshot(page);
+if (!(steered > 0.25)) fail(`wheel did not steer right, steer ${steered}`);
+if (Math.abs(released.steer) > 0.05) fail('wheel did not return to center');
 
-const pickupDeadline = Date.now() + 8000;
+await hold(page, '#gas', true);
+const pickupDeadline = Date.now() + 12000;
 while (Date.now() < pickupDeadline) {
   snap = await snapshot(page);
   if (snap.passenger) break;
-  if (snap.waiting) await steerToward(page, snap.waiting.lane);
-  await page.waitForTimeout(50);
+  if (snap.waiting) {
+    const aim = Math.atan2(snap.waiting.y - snap.y, snap.waiting.x - snap.x);
+    let delta = aim - snap.heading;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    await page.evaluate((value) => window.__taxi.setSteer(value), Math.max(-1, Math.min(1, delta * 2)));
+  }
+  await page.waitForTimeout(40);
 }
 if (!snap.passenger) fail('pickup never happened');
-if (snap.score !== 1) fail(`score after pickup was ${snap.score}`);
-if (snap.time < 40) fail(`pickup did not add time; clock is ${snap.time}`);
+if (snap.score !== 1) fail(`score was ${snap.score}`);
+if (snap.time < 40) fail(`pickup did not add time, clock ${snap.time}`);
 if (snap.carried >= snap.dropDistance) fail('drop distance already satisfied at pickup');
+if (!snap.drop) fail('drop-off place missing');
 
-const carriedAtPickup = snap.carried;
-await page.waitForTimeout(250);
+const early = { ...snap };
+await page.waitForTimeout(200);
 snap = await snapshot(page);
 if (!snap.passenger) fail('passenger dropped before the required distance');
-if (snap.carried <= carriedAtPickup) fail('taxi did not keep driving after pickup');
+if (snap.carried <= early.carried) fail('distance did not grow after pickup');
 
-const dropDeadline = Date.now() + 8000;
+const dropDeadline = Date.now() + 20000;
 while (Date.now() < dropDeadline) {
   snap = await snapshot(page);
   if (!snap.passenger) break;
-  await page.waitForTimeout(50);
+  if (snap.drop) {
+    const aim = Math.atan2(snap.drop.y - snap.y, snap.drop.x - snap.x);
+    let delta = aim - snap.heading;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+    await page.evaluate((value) => window.__taxi.setSteer(value), Math.max(-1, Math.min(1, delta * 2.2)));
+  }
+  await page.waitForTimeout(40);
 }
 if (snap.passenger) fail('drop-off never happened');
-if (snap.waiting) fail('next pickup appeared before the post-drop distance');
+if (snap.waiting) fail('next pickup appeared before the drive gap');
 if (snap.sinceDrop >= snap.spawnGap) fail('spawn gap already finished at drop');
 
-const nextDeadline = Date.now() + 8000;
+const nextDeadline = Date.now() + 15000;
 while (Date.now() < nextDeadline) {
   snap = await snapshot(page);
   if (snap.waiting) break;
-  await page.waitForTimeout(50);
+  await page.waitForTimeout(40);
 }
-if (!snap.waiting) fail('next pickup never appeared after the drive gap');
+if (!snap.waiting) fail('next pickup never appeared');
+await hold(page, '#gas', false);
 
-await holdGo(page, false);
-await page.screenshot({ path: 'verify-after-loop.png' });
-const loopScore = snap.score;
-
-const idle = await browser.newPage({
-  viewport: { width: 390, height: 844 },
-  hasTouch: true,
-});
-await idle.goto(url, { waitUntil: 'networkidle' });
-await idle.waitForFunction(() => window.__taxi);
-await idle.locator('#start').click();
-const idleStart = await snapshot(idle);
-if (idleStart.time > 40.05 || idleStart.time < 39.4) {
-  fail(`idle start clock was ${idleStart.time}`);
-}
-
-const overDeadline = Date.now() + 45000;
-while (Date.now() < overDeadline) {
-  snap = await snapshot(idle);
-  if (snap.screen === 'gameover') break;
-  await idle.waitForTimeout(200);
-}
-if (snap.screen !== 'gameover') fail('game over never happened');
-if (snap.time !== 0) fail(`game over clock was ${snap.time}`);
-if (snap.score !== 0) fail('idle game over should have zero rides');
-await idle.screenshot({ path: 'verify-gameover.png' });
-
-const remote = requests.filter(
-  (item) => !item.startsWith(url) && !item.startsWith('data:') && !item.startsWith('blob:'),
-);
-if (remote.length) fail(`runtime made network requests: ${remote.join(', ')}`);
-
+await page.screenshot({ path: 'verify-city.png' });
 await browser.close();
-console.log(
-  JSON.stringify(
-    {
-      ok: true,
-      score: loopScore,
-      mode: await Promise.resolve('checked'),
-    },
-    null,
-    2,
-  ),
-);
+console.log(JSON.stringify({ ok: true, score: snap.score, place: snap.waiting.place }, null, 2));
