@@ -2,7 +2,7 @@
 
 Drive a taxi through one city, pick up friends, and drop them off further across town.
 
-Source lives in `taxi-bitmoji-src/`. The live GitHub Pages build in `taxi-bitmoji/` stays on the previous publish until a later update.
+Source lives in `taxi-bitmoji-src/`. The live GitHub Pages build in `taxi-bitmoji/` is the Vite production build of that source.
 
 Do not upload it to My Lenses, sign up for payouts, or use anyone else's Snapchat account from this project.
 
