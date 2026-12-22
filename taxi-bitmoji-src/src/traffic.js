@@ -1,139 +1,118 @@
+import { onRoad, pointOnRoad, roadLength } from './city.js';
+
 const COLORS = ['#ef476f', '#118ab2', '#06d6a0', '#f78c6b', '#9b5de5', '#f4f1de', '#ff9f1c'];
 
-function pick(list, index) {
-  return list[index % list.length];
+function neighbors(city, nodeId, avoidRoad) {
+  return city.roads.filter((road) => (road.a === nodeId || road.b === nodeId) && road.id !== avoidRoad);
+}
+
+function place(car, city, snap = false) {
+  const road = city.roads[car.roadId];
+  const pose = pointOnRoad(road, car.dist, car.dir);
+  if (snap || car.x === 0 && car.y === 0) {
+    car.x = pose.x;
+    car.y = pose.y;
+    car.heading = pose.heading;
+    return;
+  }
+  const follow = Math.hypot(pose.x - car.x, pose.y - car.y) > 18 ? 0.28 : 0.7;
+  car.x += (pose.x - car.x) * follow;
+  car.y += (pose.y - car.y) * follow;
+  let delta = pose.heading - car.heading;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  car.heading += delta * 0.45;
+}
+
+function chooseNext(car, city) {
+  const road = city.roads[car.roadId];
+  const nodeId = car.dir > 0 ? road.b : road.a;
+  const options = neighbors(city, nodeId, car.roadId);
+  const forward = options.filter((item) => item.id !== car.roadId);
+  const choices = forward.length ? forward : options.length ? options : [road];
+  const next = choices[Math.floor(Math.random() * choices.length)];
+  car.roadId = next.id;
+  if (next.a === nodeId) {
+    car.dir = 1;
+    car.dist = 0;
+  } else {
+    car.dir = -1;
+    car.dist = roadLength(next);
+  }
+}
+
+function roadBetween(city, a, b) {
+  const road = city.roads.find((item) => (item.a === a && item.b === b) || (item.a === b && item.b === a));
+  if (!road) throw new Error(`missing road ${a}-${b}`);
+  return road;
 }
 
 export function createTraffic(city) {
-  const cars = [];
-  const avenues = city.avenues;
-  const streets = city.streets;
-  let n = 0;
-
-  for (let i = 1; i < avenues.length - 1; i += 1) {
-    cars.push({
-      x: avenues[i],
-      y: streets[1] + 80 + i * 40,
-      heading: i % 2 === 0 ? -Math.PI / 2 : Math.PI / 2,
-      speed: 78 + (i % 3) * 10,
-      axis: 'avenue',
-      dir: i % 2 === 0 ? -1 : 1,
-      color: pick(COLORS, n),
-    });
-    n += 1;
-  }
-
-  for (let i = 1; i < streets.length - 1; i += 1) {
-    cars.push({
-      x: avenues[2] + 60 + i * 30,
-      y: streets[i],
-      heading: i % 2 === 0 ? 0 : Math.PI,
-      speed: 72 + (i % 3) * 12,
-      axis: 'street',
-      dir: i % 2 === 0 ? 1 : -1,
-      color: pick(COLORS, n),
-    });
-    n += 1;
-  }
-
-  cars.push({
-    x: 810,
-    y: 860,
-    heading: -Math.PI / 2,
-    speed: 64,
-    axis: 'alley-x',
-    dir: -1,
-    color: '#f4f1de',
+  const starts = [
+    { a: 'mu', b: 'mm', dist: 80, dir: 1, speed: 78 },
+    { a: 'cl', b: 'cs', dist: 40, dir: -1, speed: 74 },
+    { a: 'es', b: 'ed', dist: 90, dir: 1, speed: 70 },
+    { a: 'wu', b: 'mu', dist: 60, dir: 1, speed: 76 },
+    { a: 'mm', b: 'cm', dist: 80, dir: 1, speed: 72 },
+    { a: 'wl', b: 'ml', dist: 70, dir: 1, speed: 68 },
+    { a: 'el', b: 'xl', dist: 40, dir: -1, speed: 74 },
+    { a: 'cs', b: 'es', dist: 80, dir: 1, speed: 66 },
+    { a: 'eu', b: 'em', dist: 30, dir: 1, speed: 70 },
+  ];
+  return starts.map((start, index) => {
+    const road = roadBetween(city, start.a, start.b);
+    const dir = road.a === start.a ? start.dir : -start.dir;
+    const length = roadLength(road);
+    const along = road.a === start.a ? start.dist : length - start.dist;
+    const car = {
+      roadId: road.id,
+      dist: Math.max(8, Math.min(length - 8, along)),
+      dir,
+      speed: start.speed,
+      cruise: start.speed,
+      color: COLORS[index % COLORS.length],
+      x: 0,
+      y: 0,
+      heading: 0,
+      wait: 0,
+    };
+    place(car, city, true);
+    return car;
   });
-  cars.push({
-    x: avenues[0],
-    y: streets[streets.length - 2] - 40,
-    heading: Math.PI / 2,
-    speed: 70,
-    axis: 'avenue',
-    dir: 1,
-    color: '#118ab2',
-  });
-  cars.push({
-    x: avenues[1] + 70,
-    y: streets[streets.length - 1],
-    heading: 0,
-    speed: 68,
-    axis: 'street',
-    dir: 1,
-    color: '#ef476f',
-  });
-
-  return cars;
 }
 
-function nearest(list, value) {
-  let best = list[0];
-  let dist = Math.abs(value - best);
-  for (const item of list) {
-    const next = Math.abs(value - item);
-    if (next < dist) {
-      best = item;
-      dist = next;
-    }
+function blockedAhead(car, cars, taxi) {
+  for (const other of cars) {
+    if (other === car) continue;
+    const dx = other.x - car.x;
+    const dy = other.y - car.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > 54 || dist < 1) continue;
+    const ahead = dx * Math.cos(car.heading) + dy * Math.sin(car.heading);
+    if (ahead > 8) return true;
   }
-  return { value: best, dist };
+  const dx = taxi.x - car.x;
+  const dy = taxi.y - car.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 50 && dist > 1) {
+    const ahead = dx * Math.cos(car.heading) + dy * Math.sin(car.heading);
+    if (ahead > 6) return true;
+  }
+  return false;
 }
 
-function turnAtCrossing(car, city) {
-  const avenue = nearest(city.avenues, car.x);
-  const street = nearest(city.streets, car.y);
-  if (avenue.dist > 10 || street.dist > 10) return;
-
-  const seed = Math.abs(Math.round(car.x + car.y + car.speed));
-  if (seed % 3 !== 0) return;
-
-  if (car.axis === 'avenue') {
-    car.axis = 'street';
-    car.dir = seed % 2 === 0 ? 1 : -1;
-    car.y = street.value;
-    car.heading = car.dir > 0 ? 0 : Math.PI;
-  } else if (car.axis === 'street') {
-    car.axis = 'avenue';
-    car.dir = seed % 2 === 0 ? 1 : -1;
-    car.x = avenue.value;
-    car.heading = car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-  }
-}
-
-export function stepTraffic(cars, city, dt) {
-  const minX = city.avenues[0];
-  const maxX = city.avenues[city.avenues.length - 1];
-  const minY = city.streets[0];
-  const maxY = city.streets[city.streets.length - 1];
-
+export function stepTraffic(cars, city, taxi, dt) {
   for (const car of cars) {
-    if (car.axis === 'avenue') {
-      car.x = nearest(city.avenues, car.x).value;
-      car.y += car.dir * car.speed * dt;
-      car.heading = car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      if (car.y < minY || car.y > maxY) {
-        car.dir *= -1;
-        car.y = Math.max(minY, Math.min(maxY, car.y));
-      }
-    } else if (car.axis === 'street') {
-      car.y = nearest(city.streets, car.y).value;
-      car.x += car.dir * car.speed * dt;
-      car.heading = car.dir > 0 ? 0 : Math.PI;
-      if (car.x < minX || car.x > maxX) {
-        car.dir *= -1;
-        car.x = Math.max(minX, Math.min(maxX, car.x));
-      }
+    if (blockedAhead(car, cars, taxi)) {
+      car.speed = Math.max(0, car.speed - 180 * dt);
     } else {
-      car.x = 810;
-      car.y += car.dir * car.speed * dt;
-      car.heading = car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      if (car.y < 700 || car.y > 1220) {
-        car.dir *= -1;
-        car.y = Math.max(700, Math.min(1220, car.y));
-      }
+      car.speed = Math.min(car.cruise, car.speed + 90 * dt);
     }
-    turnAtCrossing(car, city);
+    const road = city.roads[car.roadId];
+    const length = roadLength(road);
+    car.dist += car.dir * car.speed * dt;
+    if (car.dist > length || car.dist < 0) chooseNext(car, city);
+    place(car, city);
   }
 }
 
@@ -143,15 +122,30 @@ export function bumpTraffic(taxi, cars) {
     const dx = taxi.x - car.x;
     const dy = taxi.y - car.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > 30 || dist === 0) continue;
+    if (dist >= 28) {
+      car.touching = false;
+      continue;
+    }
     hit = true;
-    const push = (30 - dist) / 30;
-    taxi.x += (dx / dist) * push * 16;
-    taxi.y += (dy / dist) * push * 16;
-    taxi.speed *= 0.62;
-    taxi.slip *= 0.4;
+    const nx = dist === 0 ? 1 : dx / dist;
+    const ny = dist === 0 ? 0 : dy / dist;
+    const push = 28 - dist;
+    taxi.x += nx * push * 0.55;
+    taxi.y += ny * push * 0.55;
+    car.x -= nx * push * 0.45;
+    car.y -= ny * push * 0.45;
+    if (!car.touching) {
+      taxi.speed *= 0.82;
+      car.speed *= 0.4;
+      taxi.slip *= 0.6;
+    }
+    car.touching = true;
   }
   return hit;
+}
+
+export function trafficOnRoads(cars, city) {
+  return cars.every((car) => onRoad(car.x, car.y, city));
 }
 
 export function drawTraffic(ctx, cars) {

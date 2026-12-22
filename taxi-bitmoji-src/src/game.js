@@ -38,6 +38,7 @@ export function createGame({ canvas, cast, hud }) {
     score: 0,
     car: createCar(START),
     traffic: createTraffic(city),
+    skids: [],
     gas: false,
     brake: false,
     steer: 0,
@@ -117,6 +118,7 @@ export function createGame({ canvas, cast, hud }) {
     state.score = 0;
     state.car = createCar(START);
     state.traffic = createTraffic(city);
+    state.skids = [];
     state.gas = false;
     state.brake = false;
     state.steer = 0;
@@ -190,16 +192,16 @@ export function createGame({ canvas, cast, hud }) {
 
     const beforeX = state.car.x;
     const beforeY = state.car.y;
-    const grip = onRoad(state.car.x, state.car.y) ? 1 : 2.4;
+    const grip = onRoad(state.car.x, state.car.y, city) ? 1 : 2.4;
     stepCar(
       state.car,
       { gas: state.gas, brake: state.brake, steer: state.steer },
       dt,
       { grip },
     );
-    stepTraffic(state.traffic, city, dt);
-    if (!onRoad(state.car.x, state.car.y)) {
-      const road = nearestRoad(state.car.x, state.car.y);
+    stepTraffic(state.traffic, city, state.car, dt);
+    if (!onRoad(state.car.x, state.car.y, city)) {
+      const road = nearestRoad(state.car.x, state.car.y, city);
       state.car.x += (road.x - state.car.x) * Math.min(1, dt * 6);
       state.car.y += (road.y - state.car.y) * Math.min(1, dt * 6);
     }
@@ -218,6 +220,18 @@ export function createGame({ canvas, cast, hud }) {
     if (!state.passenger && !state.waiting && state.sinceDrop >= SPAWN_GAP) {
       spawnWaiting();
     }
+
+    if (Math.abs(state.car.slip) > 10 && state.car.speed > 80) {
+      const backX = state.car.x - Math.cos(state.car.heading) * 12;
+      const backY = state.car.y - Math.sin(state.car.heading) * 12;
+      const sideX = -Math.sin(state.car.heading);
+      const sideY = Math.cos(state.car.heading);
+      state.skids.push({ x: backX + sideX * 7, y: backY + sideY * 7, age: 0 });
+      state.skids.push({ x: backX - sideX * 7, y: backY - sideY * 7, age: 0 });
+      if (state.skids.length > 220) state.skids.splice(0, state.skids.length - 220);
+    }
+    for (const mark of state.skids) mark.age += dt;
+    state.skids = state.skids.filter((mark) => mark.age < 4.5);
   }
 
   function drawCity() {
@@ -225,44 +239,21 @@ export function createGame({ canvas, cast, hud }) {
     ctx.fillRect(0, 80, 1640, 1640);
     ctx.strokeStyle = '#4a556e';
     ctx.lineWidth = ROAD * 2;
-    ctx.lineCap = 'square';
-    for (const y of city.streets) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const road of city.roads) {
       ctx.beginPath();
-      ctx.moveTo(city.avenues[0], y);
-      ctx.lineTo(city.avenues[city.avenues.length - 1], y);
-      ctx.stroke();
-    }
-    for (const x of city.avenues) {
-      ctx.beginPath();
-      ctx.moveTo(x, city.streets[0]);
-      ctx.lineTo(x, city.streets[city.streets.length - 1]);
-      ctx.stroke();
-    }
-    ctx.lineWidth = ROAD * 1.45;
-    for (const alley of city.alleys) {
-      ctx.beginPath();
-      if (alley.axis === 'x') {
-        ctx.moveTo(alley.value, alley.from);
-        ctx.lineTo(alley.value, alley.to);
-      } else {
-        ctx.moveTo(alley.from, alley.value);
-        ctx.lineTo(alley.to, alley.value);
-      }
+      ctx.moveTo(road.from.x, road.from.y);
+      ctx.lineTo(road.to.x, road.to.y);
       ctx.stroke();
     }
     ctx.strokeStyle = '#f4d35e';
     ctx.lineWidth = 3;
     ctx.setLineDash([14, 12]);
-    for (const y of city.streets) {
+    for (const road of city.roads) {
       ctx.beginPath();
-      ctx.moveTo(city.avenues[0], y);
-      ctx.lineTo(city.avenues[city.avenues.length - 1], y);
-      ctx.stroke();
-    }
-    for (const x of city.avenues) {
-      ctx.beginPath();
-      ctx.moveTo(x, city.streets[0]);
-      ctx.lineTo(x, city.streets[city.streets.length - 1]);
+      ctx.moveTo(road.from.x, road.from.y);
+      ctx.lineTo(road.to.x, road.to.y);
       ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -353,6 +344,13 @@ export function createGame({ canvas, cast, hud }) {
     ctx.scale(scale, scale);
     ctx.translate(-state.car.x, -state.car.y);
     drawCity();
+    for (const mark of state.skids) {
+      const fade = Math.max(0, 1 - mark.age / 4.5);
+      ctx.fillStyle = `rgba(10, 10, 10, ${0.72 * fade})`;
+      ctx.beginPath();
+      ctx.ellipse(mark.x, mark.y, 11, 6, state.car.heading, 0, Math.PI * 2);
+      ctx.fill();
+    }
     drawTraffic(ctx, state.traffic);
     if (state.waiting) {
       ctx.fillStyle = 'rgba(255, 210, 58, 0.28)';
@@ -418,8 +416,14 @@ export function createGame({ canvas, cast, hud }) {
         gas: state.gas,
         brake: state.brake,
         traffic: state.traffic.length,
-        avenues: city.avenues.length,
-        streets: city.streets.length,
+        trafficCars: state.traffic.map((car) => ({
+          x: car.x,
+          y: car.y,
+          heading: car.heading,
+          speed: car.speed,
+        })),
+        skids: state.skids.length,
+        roads: city.roads.length,
         passenger: state.passenger ? state.passenger.name : null,
         waiting: state.waiting
           ? { name: state.waiting.person.name, place: state.waiting.name, x: state.waiting.x, y: state.waiting.y }

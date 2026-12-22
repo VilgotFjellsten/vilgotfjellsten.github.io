@@ -1,148 +1,136 @@
-export const ROAD = 44;
+export const ROAD = 40;
 export const DROP_DISTANCE = 280;
 export const SPAWN_GAP = 180;
 
-const AVENUES = [160, 420, 680, 940, 1200, 1460];
-const STREETS = [180, 440, 700, 960, 1220, 1480];
-const ALLEYS = [
-  { axis: 'x', value: 810, from: 700, to: 1220 },
-  { axis: 'y', value: 1090, from: 420, to: 940 },
-  { axis: 'x', value: 290, from: 180, to: 700 },
+const NODES = {
+  wn: { x: 168, y: 210 },
+  wu: { x: 142, y: 500 },
+  wm: { x: 176, y: 790 },
+  wl: { x: 138, y: 1110 },
+  ws: { x: 164, y: 1330 },
+  wd: { x: 150, y: 1540 },
+  mn: { x: 430, y: 210 },
+  mu: { x: 400, y: 520 },
+  mm: { x: 445, y: 780 },
+  ml: { x: 410, y: 1100 },
+  ms: { x: 430, y: 1330 },
+  md: { x: 420, y: 1540 },
+  cu: { x: 710, y: 500 },
+  cm: { x: 690, y: 770 },
+  cl: { x: 720, y: 1090 },
+  cs: { x: 700, y: 1340 },
+  cd: { x: 710, y: 1510 },
+  en: { x: 1040, y: 230 },
+  eu: { x: 1070, y: 490 },
+  em: { x: 1010, y: 810 },
+  el: { x: 1050, y: 1080 },
+  es: { x: 1020, y: 1330 },
+  ed: { x: 1040, y: 1500 },
+  xu: { x: 1380, y: 490 },
+  xm: { x: 1360, y: 820 },
+  xl: { x: 1390, y: 1090 },
+  xd: { x: 1370, y: 1500 },
+};
+
+const LINKS = [
+  ['wn', 'wu'], ['wu', 'wm'], ['wm', 'wl'], ['wl', 'ws'], ['ws', 'wd'],
+  ['mn', 'mu'], ['mu', 'mm'], ['mm', 'ml'], ['ml', 'ms'], ['ms', 'md'],
+  ['cu', 'cm'], ['cm', 'cl'], ['cl', 'cs'], ['cs', 'cd'],
+  ['en', 'eu'], ['eu', 'em'], ['em', 'el'], ['el', 'es'], ['es', 'ed'],
+  ['xu', 'xm'], ['xm', 'xl'], ['xl', 'xd'],
+  ['wn', 'mn'], ['mn', 'en'],
+  ['wu', 'mu'], ['mu', 'cu'], ['cu', 'eu'], ['eu', 'xu'],
+  ['wm', 'mm'], ['mm', 'cm'], ['cm', 'em'], ['em', 'xm'],
+  ['wl', 'ml'], ['ml', 'cl'], ['cl', 'el'], ['el', 'xl'],
+  ['ws', 'ms'], ['ms', 'cs'], ['cs', 'es'],
+  ['wd', 'md'], ['md', 'cd'], ['cd', 'ed'], ['ed', 'xd'],
+  ['cu', 'en'],
 ];
 
-export const START = { x: 160, y: 1480, heading: -Math.PI / 2 };
+export const START = { x: 150, y: 1540, heading: -Math.PI / 2 };
 
 export const STOPS = [
-  { kind: 'pickup', x: 160, y: 960, name: 'West Avenue' },
-  { kind: 'drop', x: 680, y: 700, name: 'Market Square' },
-  { kind: 'pickup', x: 1200, y: 180, name: 'North Gate' },
-  { kind: 'drop', x: 1460, y: 700, name: 'Park Row' },
-  { kind: 'pickup', x: 940, y: 1220, name: 'Harbor Street' },
-  { kind: 'drop', x: 420, y: 1480, name: 'The Docks' },
+  { kind: 'pickup', x: 176, y: 790, name: 'West Avenue' },
+  { kind: 'drop', x: 690, y: 770, name: 'Market Square' },
+  { kind: 'pickup', x: 1040, y: 230, name: 'North Gate' },
+  { kind: 'drop', x: 1360, y: 820, name: 'Park Row' },
+  { kind: 'pickup', x: 720, y: 1090, name: 'Harbor Street' },
+  { kind: 'drop', x: 420, y: 1540, name: 'The Docks' },
 ];
 
 const LABELS = [
-  { x: 300, y: 1440, text: 'The Docks' },
-  { x: 180, y: 820, text: 'West Avenue' },
-  { x: 1080, y: 200, text: 'North Gate' },
-  { x: 1320, y: 680, text: 'Park Row' },
-  { x: 860, y: 1180, text: 'Harbor Street' },
-  { x: 700, y: 660, text: 'Market Square' },
+  { x: 250, y: 1480, text: 'The Docks' },
+  { x: 190, y: 700, text: 'West Avenue' },
+  { x: 980, y: 250, text: 'North Gate' },
+  { x: 1280, y: 780, text: 'Park Row' },
+  { x: 760, y: 1040, text: 'Harbor Street' },
+  { x: 640, y: 730, text: 'Market Square' },
 ];
 
-function block(x, y, w, h, color) {
-  return { x, y, w, h, color };
-}
-
-function inAlleyGap(ix, iy) {
-  return (ix === 1 && iy === 2) || (ix === 3 && iy === 1);
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy || 1;
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = Math.max(0, Math.min(1, t));
+  const x = ax + dx * t;
+  const y = ay + dy * t;
+  return { x, y, d: Math.hypot(px - x, py - y), t };
 }
 
 export function buildCity() {
-  const buildings = [];
-  const parks = [];
-  const colors = ['#31466d', '#3b527c', '#2c4064', '#415984', '#364c74', '#2a3d60'];
-  let color = 0;
-  for (let ix = 0; ix < AVENUES.length - 1; ix += 1) {
-    for (let iy = 0; iy < STREETS.length - 1; iy += 1) {
-      const left = AVENUES[ix] + ROAD + 14;
-      const right = AVENUES[ix + 1] - ROAD - 14;
-      const top = STREETS[iy] + ROAD + 14;
-      const bottom = STREETS[iy + 1] - ROAD - 14;
-      const width = right - left;
-      const height = bottom - top;
-      if (width < 36 || height < 36) continue;
-      if (inAlleyGap(ix, iy)) {
-        parks.push({ x: left, y: top, w: width, h: height });
-        continue;
-      }
-      const split = (ix + iy) % 2 === 0;
-      if (split) {
-        buildings.push(block(left, top, width * 0.48, height * 0.44, colors[color % colors.length]));
-        buildings.push(
-          block(left + width * 0.52, top, width * 0.48, height * 0.4, colors[(color + 1) % colors.length]),
-        );
-        buildings.push(
-          block(left, top + height * 0.52, width * 0.42, height * 0.48, colors[(color + 2) % colors.length]),
-        );
-        buildings.push(
-          block(
-            left + width * 0.5,
-            top + height * 0.5,
-            width * 0.5,
-            height * 0.5,
-            colors[(color + 3) % colors.length],
-          ),
-        );
-      } else {
-        buildings.push(block(left, top, width * 0.58, height * 0.52, colors[color % colors.length]));
-        buildings.push(
-          block(
-            left + width * 0.38,
-            top + height * 0.46,
-            width * 0.62,
-            height * 0.54,
-            colors[(color + 2) % colors.length],
-          ),
-        );
-      }
-      color += 1;
-    }
-  }
+  const roads = LINKS.map(([a, b], index) => ({
+    id: index,
+    a,
+    b,
+    from: NODES[a],
+    to: NODES[b],
+  }));
+  const buildings = [
+      { x: 230, y: 270, w: 110, h: 150, color: '#31466d' },
+    { x: 230, y: 560, w: 90, h: 140, color: '#3b527c' },
+    { x: 236, y: 860, w: 140, h: 160, color: '#2c4064' },
+    { x: 220, y: 1160, w: 110, h: 90, color: '#415984' },
+    { x: 500, y: 280, w: 140, h: 140, color: '#364c74' },
+    { x: 520, y: 580, w: 110, h: 110, color: '#2a3d60' },
+    { x: 500, y: 860, w: 120, h: 150, color: '#31466d' },
+    { x: 490, y: 1160, w: 140, h: 100, color: '#3b527c' },
+    { x: 500, y: 1390, w: 130, h: 70, color: '#2c4064' },
+    { x: 1180, y: 250, w: 120, h: 90, color: '#415984' },
+    { x: 800, y: 560, w: 130, h: 150, color: '#364c74' },
+    { x: 780, y: 860, w: 150, h: 140, color: '#2a3d60' },
+    { x: 800, y: 1150, w: 140, h: 110, color: '#31466d' },
+    { x: 790, y: 1390, w: 150, h: 60, color: '#3b527c' },
+    { x: 1140, y: 560, w: 140, h: 160, color: '#2c4064' },
+    { x: 1130, y: 880, w: 150, h: 120, color: '#415984' },
+    { x: 1140, y: 1160, w: 150, h: 220, color: '#364c74' },
+    { x: 210, y: 1380, w: 120, h: 90, color: '#2a3d60' },
+  ];
+  const parks = [
+    { x: 780, y: 540, w: 150, h: 140 },
+    { x: 500, y: 1400, w: 140, h: 70 },
+  ];
   return {
-    avenues: AVENUES,
-    streets: STREETS,
-    alleys: ALLEYS,
+    nodes: NODES,
+    roads,
     buildings,
     parks,
     labels: LABELS,
-    bounds: { minX: 40, minY: 40, maxX: 1580, maxY: 1600 },
+    bounds: { minX: 40, minY: 40, maxX: 1500, maxY: 1640 },
   };
 }
 
-function onAlley(x, y) {
-  return ALLEYS.some((alley) => {
-    if (alley.axis === 'x') {
-      return Math.abs(x - alley.value) <= ROAD * 0.72 && y >= alley.from && y <= alley.to;
-    }
-    return Math.abs(y - alley.value) <= ROAD * 0.72 && x >= alley.from && x <= alley.to;
-  });
-}
-
-export function onRoad(x, y) {
-  const onAvenue = AVENUES.some((center) => Math.abs(x - center) <= ROAD);
-  const onStreet = STREETS.some((center) => Math.abs(y - center) <= ROAD);
-  return onAvenue || onStreet || onAlley(x, y);
-}
-
-export function nearestRoad(x, y) {
+export function nearestRoad(x, y, city) {
   let best = { x, y, d: Infinity };
-  const minY = STREETS[0];
-  const maxY = STREETS[STREETS.length - 1];
-  const minX = AVENUES[0];
-  const maxX = AVENUES[AVENUES.length - 1];
-  for (const avenue of AVENUES) {
-    const py = Math.max(minY, Math.min(maxY, y));
-    const d = Math.hypot(x - avenue, y - py);
-    if (d < best.d) best = { x: avenue, y: py, d };
-  }
-  for (const street of STREETS) {
-    const px = Math.max(minX, Math.min(maxX, x));
-    const d = Math.hypot(x - px, y - street);
-    if (d < best.d) best = { x: px, y: street, d };
-  }
-  for (const alley of ALLEYS) {
-    if (alley.axis === 'x') {
-      const py = Math.max(alley.from, Math.min(alley.to, y));
-      const d = Math.hypot(x - alley.value, y - py);
-      if (d < best.d) best = { x: alley.value, y: py, d };
-    } else {
-      const px = Math.max(alley.from, Math.min(alley.to, x));
-      const d = Math.hypot(x - px, y - alley.value);
-      if (d < best.d) best = { x: px, y: alley.value, d };
-    }
+  for (const road of city.roads) {
+    const hit = distToSegment(x, y, road.from.x, road.from.y, road.to.x, road.to.y);
+    if (hit.d < best.d) best = hit;
   }
   return best;
+}
+
+export function onRoad(x, y, city) {
+  return nearestRoad(x, y, city).d <= ROAD;
 }
 
 export function pushOutOfBuildings(x, y, buildings) {
@@ -173,6 +161,19 @@ export function pushOutOfBuildings(x, y, buildings) {
   return { x: nextX, y: nextY, hit };
 }
 
-export function roadLines() {
-  return { avenues: AVENUES, streets: STREETS, alleys: ALLEYS };
+export function roadLength(road) {
+  return Math.hypot(road.to.x - road.from.x, road.to.y - road.from.y);
+}
+
+export function pointOnRoad(road, dist, dir, lane = 14) {
+  const length = roadLength(road) || 1;
+  const t = Math.max(0, Math.min(1, dist / length));
+  const x = road.from.x + (road.to.x - road.from.x) * t;
+  const y = road.from.y + (road.to.y - road.from.y) * t;
+  const heading = Math.atan2((road.to.y - road.from.y) * dir, (road.to.x - road.from.x) * dir);
+  return {
+    x: x + Math.cos(heading + Math.PI / 2) * lane,
+    y: y + Math.sin(heading + Math.PI / 2) * lane,
+    heading,
+  };
 }

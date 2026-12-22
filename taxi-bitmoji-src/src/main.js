@@ -44,13 +44,18 @@ function bindHold(button, onDown, onUp) {
   button.addEventListener('pointercancel', up);
 }
 
-function wheelValue(event) {
+function wheelRaw(event) {
   const rect = hud.wheel.getBoundingClientRect();
   const dx = event.clientX - (rect.left + rect.width / 2);
   const dy = event.clientY - (rect.top + rect.height / 2);
   const max = (120 * Math.PI) / 180;
   const angle = Math.max(-max, Math.min(max, Math.atan2(dx, -dy)));
   return angle / max;
+}
+
+function wheelValue(event) {
+  const raw = wheelRaw(event);
+  return Math.sign(raw) * Math.pow(Math.abs(raw), 1.7);
 }
 
 async function boot() {
@@ -67,10 +72,11 @@ async function boot() {
 
   let wheelHeld = false;
   const steerFromEvent = (event) => {
+    const raw = wheelRaw(event);
     const value = wheelValue(event);
     game.setSteer(value);
     hud.wheel.setAttribute('aria-valuenow', String(Math.round(value * 100)));
-    hud.wheelFace.style.transform = `rotate(${value * 120}deg)`;
+    hud.wheelFace.style.transform = `rotate(${raw * 120}deg)`;
   };
   hud.wheel.addEventListener('pointerdown', (event) => {
     event.preventDefault();

@@ -14,11 +14,11 @@ npm install
 npm run dev
 ```
 
-Use a portrait window. Turn the wheel, hold the yellow gas pedal, and hold the red brake pedal to slow down. The pedals have no text labels. Desktop keys: arrows or WASD, Enter to start. Hard turns at speed make the taxi drift. Other cars drive the streets.
+Use a portrait window. Turn the wheel, hold the yellow gas pedal, and hold the red brake pedal to slow down. The pedals have no text labels. Small wheel turns steer gently; a full turn still reaches full lock. Desktop keys: arrows or WASD, Enter to start. Hard turns at speed make the taxi drift and leave skid marks. Other cars keep to lanes, yield, and stay on the streets.
 
 ## Rules
 
-- The same street route every run: West Avenue, Market Square, North Gate, Park Row, Harbor Street, The Docks. The city has more streets, alleys, and parks than the first route.
+- The same street route every run: West Avenue, Market Square, North Gate, Park Row, Harbor Street, The Docks. Streets are uneven, some stop short, and one connector bends, so the city is not a square grid.
 - Shift starts at 40 seconds.
 - Each pickup adds 15 seconds.
 - After a pickup, drive 280 units before the drop-off counts.
