@@ -1,11 +1,13 @@
-const WHEELBASE = 34;
-const MAX_STEER = 0.62;
-const ENGINE = 240;
-const BRAKE = 420;
-const ROLLING = 1.35;
-const DRAG = 0.018;
-const MAX_SPEED = 220;
-const STEER_RESPONSE = 7;
+const WHEELBASE = 32;
+const MAX_STEER = 0.7;
+const ENGINE = 390;
+const BRAKE = 520;
+const ROLLING = 1.15;
+const DRAG = 0.014;
+const MAX_SPEED = 340;
+const STEER_RESPONSE = 8;
+const DRIFT_STEER = 0.42;
+const DRIFT_SPEED = 90;
 
 export function createCar(start) {
   return {
@@ -13,6 +15,7 @@ export function createCar(start) {
     y: start.y,
     heading: start.heading,
     speed: 0,
+    slip: 0,
     steer: 0,
     steerInput: 0,
   };
@@ -29,13 +32,26 @@ export function stepCar(car, input, dt, { grip = 1 } = {}) {
   const drag = ROLLING * grip + Math.abs(car.speed) * DRAG;
   car.speed -= car.speed * drag * dt;
   if (!input.gas && Math.abs(car.speed) < 6) car.speed = 0;
-
   car.speed = Math.max(0, Math.min(MAX_SPEED / grip, car.speed));
 
-  const turn = (car.speed / WHEELBASE) * Math.tan(car.steer);
+  const hardTurn = Math.abs(car.steer) >= DRIFT_STEER && car.speed >= DRIFT_SPEED;
+  const yawBoost = hardTurn ? 1.28 : 1;
+  const turn = (car.speed / WHEELBASE) * Math.tan(car.steer) * yawBoost;
   car.heading += turn * dt;
-  const moved = car.speed * dt;
-  car.x += Math.cos(car.heading) * moved;
-  car.y += Math.sin(car.heading) * moved;
-  return Math.abs(moved);
+
+  if (hardTurn) {
+    car.slip += car.steer * car.speed * 1.7 * dt;
+  }
+  const latGrip = (hardTurn ? 2.4 : 11) * grip;
+  car.slip *= Math.exp(-latGrip * dt);
+  if (Math.abs(car.slip) < 1.2) car.slip = 0;
+  car.slip = Math.max(-160, Math.min(160, car.slip));
+
+  const forwardX = Math.cos(car.heading);
+  const forwardY = Math.sin(car.heading);
+  const sideX = -forwardY;
+  const sideY = forwardX;
+  car.x += (forwardX * car.speed + sideX * car.slip) * dt;
+  car.y += (forwardY * car.speed + sideY * car.slip) * dt;
+  return Math.abs(car.speed * dt);
 }
