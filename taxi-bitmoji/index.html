@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <title>Bitmoji Taxi</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #1a2744;
+        touch-action: none;
+        overscroll-behavior: none;
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-CozT6rFP.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BQmjDCGc.css">
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud" class="hud">
+      <div class="hud-top">
+        <div class="stat">
+          <span class="label">Time</span>
+          <strong id="time">40.0</strong>
+        </div>
+        <div class="stat">
+          <span class="label">Rides</span>
+          <strong id="score">0</strong>
+        </div>
+      </div>
+      <p id="status" class="status">Tap to start</p>
+      <p id="banner" class="banner" hidden></p>
+    </div>
+    <div id="overlay" class="overlay">
+      <div class="card">
+        <p class="eyebrow">One route. Fast pickups.</p>
+        <h1>Bitmoji Taxi</h1>
+        <p id="overlay-copy">
+          Drive the loop, pick up friends, drop them off further down the road.
+          You start with 40 seconds. Each pickup adds 15.
+        </p>
+        <p class="hint">Hold GO to drive. Steer with LEFT and RIGHT.</p>
+        <button id="start" type="button">Start shift</button>
+      </div>
+    </div>
+    <div id="controls" class="controls" hidden>
+      <button id="left" type="button" aria-label="Steer left">LEFT</button>
+      <button id="go" type="button" aria-label="Drive">GO</button>
+      <button id="right" type="button" aria-label="Steer right">RIGHT</button>
+    </div>
+  </body>
+</html>
