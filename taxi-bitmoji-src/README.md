@@ -2,7 +2,7 @@
 
 Drive a taxi through one city, pick up friends, and drop them off further across town.
 
-Source lives in `taxi-bitmoji-src/`. The live GitHub Pages build in `taxi-bitmoji/` is the Vite production build of that source.
+Source lives in `taxi-bitmoji-src/`. The live GitHub Pages build in `taxi-bitmoji/` stays on the previous publish until a later update.
 
 Do not upload it to My Lenses, sign up for payouts, or use anyone else's Snapchat account from this project.
 
@@ -14,11 +14,11 @@ npm install
 npm run dev
 ```
 
-Use a portrait window. Turn the wheel, hold **GAS**, and hold **BRAKE** to slow down. Desktop keys: arrows or WASD, Enter to start.
+Use a portrait window. Turn the wheel, hold the yellow gas pedal, and hold the red brake pedal to slow down. The pedals have no text labels. Desktop keys: arrows or WASD, Enter to start. Hard turns at speed make the taxi drift. Other cars drive the streets.
 
 ## Rules
 
-- The same street route every run: West Avenue, Market Square, North Gate, Park Row, Harbor Street, The Docks.
+- The same street route every run: West Avenue, Market Square, North Gate, Park Row, Harbor Street, The Docks. The city has more streets, alleys, and parks than the first route.
 - Shift starts at 40 seconds.
 - Each pickup adds 15 seconds.
 - After a pickup, drive 280 units before the drop-off counts.

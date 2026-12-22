@@ -2,6 +2,7 @@ import { beep } from './audio.js';
 import { stepCar, createCar } from './car.js';
 import {
   DROP_DISTANCE,
+  ROAD,
   SPAWN_GAP,
   START,
   STOPS,
@@ -11,6 +12,7 @@ import {
   pushOutOfBuildings,
 } from './city.js';
 import { drawPerson } from './passengers.js';
+import { bumpTraffic, createTraffic, drawTraffic, stepTraffic } from './traffic.js';
 
 export const START_SECONDS = 40;
 export const PICKUP_BONUS = 15;
@@ -35,6 +37,7 @@ export function createGame({ canvas, cast, hud }) {
     time: START_SECONDS,
     score: 0,
     car: createCar(START),
+    traffic: createTraffic(city),
     gas: false,
     brake: false,
     steer: 0,
@@ -113,6 +116,7 @@ export function createGame({ canvas, cast, hud }) {
     state.time = START_SECONDS;
     state.score = 0;
     state.car = createCar(START);
+    state.traffic = createTraffic(city);
     state.gas = false;
     state.brake = false;
     state.steer = 0;
@@ -187,12 +191,13 @@ export function createGame({ canvas, cast, hud }) {
     const beforeX = state.car.x;
     const beforeY = state.car.y;
     const grip = onRoad(state.car.x, state.car.y) ? 1 : 2.4;
-    const moved = stepCar(
+    stepCar(
       state.car,
       { gas: state.gas, brake: state.brake, steer: state.steer },
       dt,
       { grip },
     );
+    stepTraffic(state.traffic, city, dt);
     if (!onRoad(state.car.x, state.car.y)) {
       const road = nearestRoad(state.car.x, state.car.y);
       state.car.x += (road.x - state.car.x) * Math.min(1, dt * 6);
@@ -202,13 +207,11 @@ export function createGame({ canvas, cast, hud }) {
     state.car.x = clamp(blocked.x, city.bounds.minX, city.bounds.maxX);
     state.car.y = clamp(blocked.y, city.bounds.minY, city.bounds.maxY);
     if (blocked.hit) state.car.speed *= 0.55;
+    bumpTraffic(state.car, state.traffic);
     const actual = Math.hypot(state.car.x - beforeX, state.car.y - beforeY);
     state.traveled += actual;
     if (state.passenger) state.carried += actual;
     else if (!state.waiting) state.sinceDrop += actual;
-    if (moved === 0 && actual === 0) {
-      // Car is stopped.
-    }
 
     tryPickup();
     tryDrop();
@@ -219,9 +222,9 @@ export function createGame({ canvas, cast, hud }) {
 
   function drawCity() {
     ctx.fillStyle = '#1e3358';
-    ctx.fillRect(0, 80, 1460, 1460);
+    ctx.fillRect(0, 80, 1640, 1640);
     ctx.strokeStyle = '#4a556e';
-    ctx.lineWidth = ROAD_WIDTH();
+    ctx.lineWidth = ROAD * 2;
     ctx.lineCap = 'square';
     for (const y of city.streets) {
       ctx.beginPath();
@@ -233,6 +236,18 @@ export function createGame({ canvas, cast, hud }) {
       ctx.beginPath();
       ctx.moveTo(x, city.streets[0]);
       ctx.lineTo(x, city.streets[city.streets.length - 1]);
+      ctx.stroke();
+    }
+    ctx.lineWidth = ROAD * 1.45;
+    for (const alley of city.alleys) {
+      ctx.beginPath();
+      if (alley.axis === 'x') {
+        ctx.moveTo(alley.value, alley.from);
+        ctx.lineTo(alley.value, alley.to);
+      } else {
+        ctx.moveTo(alley.from, alley.value);
+        ctx.lineTo(alley.to, alley.value);
+      }
       ctx.stroke();
     }
     ctx.strokeStyle = '#f4d35e';
@@ -252,6 +267,16 @@ export function createGame({ canvas, cast, hud }) {
     }
     ctx.setLineDash([]);
 
+    for (const park of city.parks) {
+      ctx.fillStyle = '#2f6b4f';
+      ctx.fillRect(park.x, park.y, park.w, park.h);
+      ctx.fillStyle = '#3f8a62';
+      ctx.beginPath();
+      ctx.arc(park.x + park.w * 0.35, park.y + park.h * 0.4, 16, 0, Math.PI * 2);
+      ctx.arc(park.x + park.w * 0.62, park.y + park.h * 0.58, 18, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     for (const building of city.buildings) {
       ctx.fillStyle = building.color;
       ctx.fillRect(building.x, building.y, building.w, building.h);
@@ -266,10 +291,6 @@ export function createGame({ canvas, cast, hud }) {
     ctx.font = '16px sans-serif';
     ctx.textAlign = 'center';
     for (const label of city.labels) ctx.fillText(label.text, label.x, label.y);
-  }
-
-  function ROAD_WIDTH() {
-    return 92;
   }
 
   function drawMarker(point, color, label) {
@@ -303,7 +324,8 @@ export function createGame({ canvas, cast, hud }) {
     const { car } = state;
     ctx.save();
     ctx.translate(car.x, car.y);
-    ctx.rotate(car.heading);
+    const slipAngle = Math.atan2(car.slip, Math.max(40, car.speed));
+    ctx.rotate(car.heading + slipAngle * 0.85);
     ctx.fillStyle = '#1b1b1b';
     ctx.fillRect(-16, -11, 34, 22);
     ctx.fillStyle = '#ffd23a';
@@ -331,6 +353,7 @@ export function createGame({ canvas, cast, hud }) {
     ctx.scale(scale, scale);
     ctx.translate(-state.car.x, -state.car.y);
     drawCity();
+    drawTraffic(ctx, state.traffic);
     if (state.waiting) {
       ctx.fillStyle = 'rgba(255, 210, 58, 0.28)';
       ctx.beginPath();
@@ -390,9 +413,13 @@ export function createGame({ canvas, cast, hud }) {
         y: state.car.y,
         heading: state.car.heading,
         speed: state.car.speed,
+        slip: state.car.slip,
         steer: state.steer,
         gas: state.gas,
         brake: state.brake,
+        traffic: state.traffic.length,
+        avenues: city.avenues.length,
+        streets: city.streets.length,
         passenger: state.passenger ? state.passenger.name : null,
         waiting: state.waiting
           ? { name: state.waiting.person.name, place: state.waiting.name, x: state.waiting.x, y: state.waiting.y }

@@ -34,18 +34,23 @@ if ((await page.locator('#wheel').count()) !== 1) fail('steering wheel missing')
 if ((await page.locator('#gas').count()) !== 1 || (await page.locator('#brake').count()) !== 1) {
   fail('pedals missing');
 }
+if ((await page.locator('#gas').innerText()).trim() || (await page.locator('#brake').innerText()).trim()) {
+  fail('pedals still show text labels');
+}
 
 await page.locator('#start').click();
 if (!(await page.locator('#wheel').isVisible())) fail('steering wheel stayed hidden');
 let snap = await snapshot(page);
 if (snap.screen !== 'playing') fail('shift did not start');
 if (snap.time > 40.05 || snap.time < 39.2) fail(`start clock was ${snap.time}`);
+if (!(snap.traffic >= 8)) fail(`traffic missing, count ${snap.traffic}`);
+if (!(snap.avenues >= 6 && snap.streets >= 6)) fail('city grid is still the small layout');
 const start = { x: snap.x, y: snap.y, heading: snap.heading };
 
 await hold(page, '#gas', true);
 await page.waitForTimeout(450);
 snap = await snapshot(page);
-if (!(snap.speed > 20)) fail(`gas did not accelerate, speed ${snap.speed}`);
+if (!(snap.speed > 70)) fail(`car is not faster, speed ${snap.speed}`);
 if (Math.hypot(snap.x - start.x, snap.y - start.y) < 8) fail('car did not move');
 await hold(page, '#gas', false);
 const coast = await snapshot(page);
@@ -67,6 +72,16 @@ await page.waitForTimeout(80);
 const released = await snapshot(page);
 if (!(steered > 0.25)) fail(`wheel did not steer right, steer ${steered}`);
 if (Math.abs(released.steer) > 0.05) fail('wheel did not return to center');
+
+await hold(page, '#gas', true);
+await page.waitForTimeout(550);
+await page.evaluate(() => window.__taxi.setSteer(1));
+await page.waitForTimeout(280);
+snap = await snapshot(page);
+const drifted = Math.abs(snap.slip);
+await page.evaluate(() => window.__taxi.setSteer(0));
+await hold(page, '#gas', false);
+if (!(drifted > 8)) fail(`hard turn did not drift, slip ${snap.slip} speed ${snap.speed}`);
 
 await hold(page, '#gas', true);
 const pickupDeadline = Date.now() + 12000;
